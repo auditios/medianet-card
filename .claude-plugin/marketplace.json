@@ -1,0 +1,5 @@
+{
+  "name": "medianet-card",
+  "owner": { "name": "auditios" },
+  "plugins": [{ "name": "medianet-card", "source": "./" }]
+}

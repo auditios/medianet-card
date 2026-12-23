@@ -1,0 +1,6 @@
+{
+  "name": "medianet-card",
+  "version": "1.0.0",
+  "description": "A Christmas card for the MediaNet AV team: the Claude crew arrives by Cybertruck, puts up the sign and runs the show",
+  "types": "./types/index.d.ts"
+}
