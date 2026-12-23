@@ -121,7 +121,7 @@ export const register: Register = on => {
 
     const { floatColumns, floatRows, isWorking, maxColumns } = e.props
     const sky = Math.min(SKY, Math.floor(floatRows))
-    if (sky < 6 || floatColumns < 50) return next(e)
+    if (sky < 6 || floatColumns < 60) return next(e)
 
     const now = await read($, signals)
     if (now.replays !== playedFor) {
@@ -155,7 +155,22 @@ export const register: Register = on => {
           height={height}
         >
           <Box position="absolute" left={0} top={0} width={width} height={height}>
-            <Client key="stage" module="./stage.tsx" width={width} height={height} props={props} />
+            <Client
+              key="rooms"
+              module="./stage.tsx"
+              width={width}
+              height={height}
+              props={{ ...props, part: 'rooms' }}
+            />
+          </Box>
+          <Box position="absolute" left={0} top={0} width={width} height={height}>
+            <Client
+              key="sign"
+              module="./stage.tsx"
+              width={width}
+              height={height}
+              props={{ ...props, part: 'sign' }}
+            />
           </Box>
           <Box position="absolute" left={0} top={0} width={width} height={height}>
             <Client

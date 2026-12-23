@@ -1,8 +1,9 @@
-import { GEAR, ribbonArt, WHEEL } from './art'
+import { CREW, nameArt, ribbonArt, SLEEPING, WHEEL } from './art'
 import type { Run } from './draw'
 import { LOGO } from './logo'
 import { PACKED } from './packed'
 import { squareAt } from './show'
+import { TEAM } from './team'
 import { TRUCK } from './truck'
 
 /** The logo without its red squares, and each square alone. */
@@ -26,7 +27,13 @@ export const ART: Record<string, readonly string[]> = {
   square2: square(2),
   square3: square(3),
   ribbon: ribbonArt('MERRY CHRISTMAS'),
-  ...GEAR,
+  stow: nameArt('STOW'),
+  rochester: nameArt('ROCHESTER'),
+  ...CREW,
+  sleeping: SLEEPING,
+  ...Object.fromEntries(
+    TEAM.flatMap(p => (p.prop ?? []).map((art, i) => [`${p.name}${i}`, art] as const)),
+  ),
 }
 
 const known = new Map<string, readonly Run[]>()

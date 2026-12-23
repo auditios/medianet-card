@@ -1,5 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
+import { TEAM } from '../hooks/team'
+
 const at = (isWorking: boolean) =>
   ({
     plugin: 'medianet-card',
@@ -13,7 +15,7 @@ const END = { answer: '', durationMs: 1, isAborted: false }
 
 test('both layers draw in the app, and the sign ends up lit', async $ => {
   const ui = await $.ui.mount(at(false))
-  for (const key of ['stage', 'crew']) {
+  for (const key of ['rooms', 'sign', 'crew']) {
     await ui.resize({ columns: 128, rows: 11, in: key })
     await ui.setBeneath(BOX, { in: key })
   }
@@ -27,11 +29,16 @@ test('both layers draw in the app, and the sign ends up lit', async $ => {
         b => (b.props as Record<string, unknown>).backgroundColor,
       ),
     )
-  const stage = await colors('stage')
+  const stage = await colors('sign')
   // The logo's own two colours, on the lit plate.
   for (const color of ['#ed1c24', '#373a36', '#f4f6f8']) expect(stage.has(color)).toBe(true)
   const crew = await colors('crew')
   for (const color of ['#d97757', '#cdd3d8']) expect(crew.has(color)).toBe(true)
+  // Everyone on the team is there by name, as is each office's roof.
+  const names = (await ui.findAll({ type: 'Text', in: 'crew' })).map(t => t.text)
+  expect([...names].sort().join()).toBe(TEAM.map(p => p.name).sort().join())
+  const rooms = await colors('rooms')
+  for (const color of ['#23623f', '#8f2a2c']) expect(rooms.has(color)).toBe(true)
   await ui.unmount()
 })
 

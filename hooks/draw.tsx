@@ -2,6 +2,7 @@ import type { ClientSurface, RenderElement } from 'claude-code'
 
 import { COLORS, PH, PW } from './art'
 import type { Ground } from './ground'
+import { NAME_HEIGHT } from './show'
 
 export type Run = { x: number; y: number; w: number; h: number; ink: string }
 
@@ -29,7 +30,7 @@ export function toRuns(name: string, art: readonly string[]): Run[] {
   return runs
 }
 
-type Box = ClientSurface['elements']['Box']
+type Elements = Pick<ClientSurface['elements'], 'Box' | 'Text'>
 type Style = {
   inks?: Record<string, string | undefined>
   /** The art's width, to turn it round. */
@@ -43,7 +44,7 @@ type Style = {
 const short = (v: number) => Math.round(v * 100) / 100
 
 /** Draws in the box's own frame: columns from its left end, rows up from its top edge. */
-export function makePen(Box: Box, ground: Ground) {
+export function makePen({ Box, Text }: Elements, ground: Ground) {
   const boxes: RenderElement[] = []
   const put = (x: number, y: number, width: number, height: number, color: string) => {
     if (width <= 0 || height <= 0) return
@@ -78,5 +79,25 @@ export function makePen(Box: Box, ground: Ground) {
     }
   }
 
-  return { boxes, put, stand, draw }
+  /** A name on a dark plate, its middle over `x` and its top at `y`. */
+  const label = (words: string, x: number, y: number) => {
+    boxes.push(
+      <Box
+        position="absolute"
+        left={short(ground.x + x - 4)}
+        top={short(ground.y + y)}
+        width={8}
+        height={NAME_HEIGHT}
+        justifyContent="center"
+      >
+        <Box backgroundColor="#20252e" paddingX={0.35} height={NAME_HEIGHT} alignItems="center">
+          <Text size="caption" color="#ffffff" wrap="clip">
+            {words}
+          </Text>
+        </Box>
+      </Box>,
+    )
+  }
+
+  return { boxes, put, stand, draw, label }
 }

@@ -15,6 +15,8 @@ export const COLORS: Record<string, string> = {
   H: '#2c7a4b',
   D: '#c98a1b',
   M: '#c86bd6',
+  B: '#2f6fb0',
+  W: '#f3e3c0',
   // Gear: edge, case, dark, bright metal.
   x: '#8f97a2',
   X: '#5a606a',
@@ -57,119 +59,15 @@ export const HARD_HAT = ['..YYYY..', 'YYYYYYYY']
 export const HEAD = ['.OOO.', 'OKOKO', 'OOOOO']
 export const ELF_HEAD = ['...R.', '..G..', '.GGG.', 'GGGGG', ...HEAD]
 
-/** What the extra hands carry over their heads. */
+export const PHONES = ['.cccccc.', 'c......c', 'R......R', 'R......R']
+/** What the extra hands push along the ground, and what the runners carry. */
 export const LOADS = [
-  ['.xxxxxx.', '.xXccXx.', '.xckkcx.', '.xXccXx.', '.xxxxxx.'],
-  ['........', 'cc......', 'ccXXXXXX', 'cc......', '........'],
-  ['..kkkk..', '.kXXXXk.', '.kXccXk.', '.kXXXXk.', '..kkkk..'],
-  ['........', '.XXXX...', '.XXXXXYY', '.XXXX...', '........'],
+  ['.kkkk.', 'kXXXXk', 'kXccXk', 'kXccXk', 'kXXXXk', '.kkkk.'],
+  ['DDYYDD', 'DDYYDD', 'YYYYYY', 'DDYYDD', 'DDYYDD', 'k....k'],
+  ['xxxxxx', 'xXccXx', 'xckkcx', 'xckkcx', 'xXccXx', 'xxxxxx'],
+  ['XXXX..', 'XYYXX.', 'XYYXX.', 'XXXX..', '.xx...', 'xxxx..'],
 ]
-
-export const GEAR = {
-  audio: [
-    '....xxxxxxxx',
-    '....xXXccXXx',
-    '....xXckkcXx',
-    '....xXXccXXx',
-    '....xxxxxxxx',
-    'ccc.xXccccXx',
-    'ccc.xckkkkcx',
-    'kkk.xckcckcx',
-    '.x..xckcckcx',
-    '.x..xckkkkcx',
-    '.x..xXccccXx',
-    '.x..xxxxxxxx',
-    '.x..xXccccXx',
-    '.x..xckkkkcx',
-    '.x..xckcckcx',
-    '.x..xckcckcx',
-    '.x..xckkkkcx',
-    '.x..xXccccXx',
-    '.x..xxxxxxxx',
-    '.x..xXXXXXXx',
-    '.x..xxxxxxxx',
-    '.x...x....x.',
-    '.x...x....x.',
-    'xxx..x....x.',
-  ],
-  video: [
-    '....xxxxx...',
-    '....x...x...',
-    '.XXXXXXXXX..',
-    '.XZXXXXXXXkk',
-    '.XXXXcccXXkC',
-    '.XXXcEEEcXkC',
-    '.XXXXcccXXkC',
-    '.XXXXXXXXXkk',
-    '.XXXXXXXXX..',
-    '....xxxx....',
-    '.....xx.....',
-    '....xxxx....',
-    '.....xx.....',
-    '.....xx.....',
-    '.....xx.....',
-    '.....xx.....',
-    '....x..x....',
-    '....x..x....',
-    '....x..x....',
-    '...x....x...',
-    '...x....x...',
-    '...x....x...',
-    '..x......x..',
-    '..x......x..',
-  ],
-  lighting: [
-    '..XXXXXXXX..',
-    '.XXZZZZZZXX.',
-    'xXZZZFFZZZXx',
-    'xXZZFFFFZZXx',
-    'xXZZFFFFZZXx',
-    'xXZZZFFZZZXx',
-    'xXXZZZZZZXXx',
-    'x.XXXXXXXX.x',
-    'xxxxxxxxxxxx',
-    '.....cc.....',
-    '.....xx.....',
-    '.....xx.....',
-    '.....xx.....',
-    '.....xx.....',
-    '.....xx.....',
-    '.....xx.....',
-    '.....xx.....',
-    '....x..x....',
-    '....x..x....',
-    '...x....x...',
-    '...x....x...',
-    '..x......x..',
-    '..x......x..',
-    '.x........x.',
-  ],
-  control: [
-    'cccccccccccc',
-    'cEEEEEEEEEEc',
-    'cEFFEFFEFFEc',
-    'cEFFEFFEFFEc',
-    'cEEEEEEEEEEc',
-    'cEFFFFFFEEEc',
-    'cEEEEEEEEEEc',
-    'cccccccccccc',
-    'xkkkkkkkkkkx',
-    'xXXXXXXabdXx',
-    'xkkkkkkkkkkx',
-    'xXXXXXXbdaXx',
-    'xkkkkkkkkkkx',
-    'xXXXXXXdabXx',
-    'xkkkkkkkkkkx',
-    'xXXXXXXabbXx',
-    'xkkkkkkkkkkx',
-    'xXXXXXXbadXx',
-    'xkkkkkkkkkkx',
-    'xXXXXXXdbaXx',
-    'xkkkkkkkkkkx',
-    'xxxxxxxxxxxx',
-    'x..........x',
-  ],
-}
+export const CLIPBOARD = ['.xx.', 'PFFP', 'PxFP', 'PFxP', 'PPPP']
 
 export const FLAG = {
   answer: ['GGGGGGGGG', 'GGGGGGGFG', 'GGGGGGFFG', 'GFGGGFFGG', 'GFFGFFGGG', 'GGFFFGGGG', 'GGGFGGGGG', 'GGGGGGGGG'],
@@ -181,6 +79,7 @@ export const WRENCH = {
   down: ['......', 'CCC...', '..CCCC', '..CCCC', 'CCC...', '......'],
 }
 export const NOTE = ['..##', '..#.', '..#.', '###.', '###.']
+export const SLEEPING = ['.OOOOOO.', '.OOOOOO.', 'OKKOOKKO', '.OOOOOO.', '.O.OO.O.']
 export const LAMP = ['..xxx..', '.xxxxx.', '..ZZZ..']
 
 /** Two views of a wheel half a spoke apart: seven-spoke cover, dark tyre. Half-size pixels. */
@@ -258,17 +157,22 @@ const FONT: Record<string, readonly string[]> = {
   H: ['#.#', '#.#', '###', '#.#', '#.#'],
   I: ['#', '#', '#', '#', '#'],
   M: ['#...#', '##.##', '#.#.#', '#...#', '#...#'],
+  O: ['###', '#.#', '#.#', '#.#', '###'],
   R: ['##.', '#.#', '##.', '#.#', '#.#'],
   S: ['###', '#..', '###', '..#', '###'],
   T: ['###', '.#.', '.#.', '.#.', '.#.'],
+  W: ['#.#.#', '#.#.#', '#.#.#', '#####', '.#.#.'],
   Y: ['#.#', '#.#', '.#.', '.#.', '.#.'],
 }
 
+const wordsArt = (words: string) =>
+  [0, 1, 2, 3, 4].map(y => [...words].map(ch => FONT[ch]?.[y] ?? '..').join('.'))
+/** An office's name in white. */
+export const nameArt = (words: string) => wordsArt(words).map(l => l.replaceAll('#', 'F'))
+
 /** A red ribbon with white words. */
 export function ribbonArt(words: string): string[] {
-  const lines = [0, 1, 2, 3, 4].map(y =>
-    [...words].map(ch => FONT[ch]?.[y] ?? '..').join('.'),
-  )
+  const lines = wordsArt(words)
   const width = (lines[0]?.length ?? 0) + 6
   const plain = 'R'.repeat(width)
   const inked = lines.map(l => `RRR${l.replaceAll('#', 'F').replaceAll('.', 'R')}RRR`)

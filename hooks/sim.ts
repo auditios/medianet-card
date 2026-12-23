@@ -7,16 +7,20 @@ import { measureRoom } from './ground'
 import {
   CREW_WIDTH,
   CUE,
-  gearHeight,
-  homeOf,
+  houseSink,
+  isBoss,
   layOut,
+  LIFT_HEIGHT,
+  NAMED_HEIGHT,
   sinkFor,
+  stationOf,
   TRADES,
   TRUCK_HEIGHT,
   TRUCK_WIDTH,
   truckAt,
 } from './show'
 import type { Layout } from './show'
+import { sleepsInTruck, TEAM, whoRuns } from './team'
 
 export type Props = {
   isWorking: boolean
@@ -33,11 +37,9 @@ export type Props = {
 
 type Speck = { x: number; y: number; vx: number; vy: number; color: string | null }
 type Note = { x: number; y: number; age: number; sway: number }
-/** A pulse on its way along the cable from a trade's gear to the sign. */
-type Pulse = { x: number; trade: number }
 export type Hand = { x: number; dir: 1 | -1; stride: number; isRunning: boolean }
-/** `inside` runs from 0, on the ground, to 1, in the truck. */
-export type Mate = Hand & { inside: number; busy: number; isOnErrand: boolean }
+/** `inside` runs from 0, out and about, to 1, in the truck; `up` from the ground to their floor. */
+export type Mate = Hand & { inside: number; up: number; busy: number; errand: 'none' | 'out' }
 type Save = { depth: number[]; cap: number; idleFor: number }
 
 export type World = {
@@ -53,17 +55,18 @@ export type World = {
   flakes: { x: number; y: number; v: number; sway: number }[]
   specks: Speck[]
   notes: Note[]
-  pulses: Pulse[]
   mates: Mate[]
   helpers: Hand[]
-  /** Ticks left of the last fault, and whose gear it hit. */
+  /** Ticks left of the last fault, and the trade it hit. */
   trouble: number
   faulty: number
-  /** Rows the truck, and each piece of gear, is sunk to clear the text. */
+  /** Rows the truck, the lift and each office are sunk to clear the text. */
   truckSink: number
+  liftSink: number
+  stowSink: number
+  rochesterSink: number
   /** Rows the boss ducks into the bed, his flag with him. */
   bossSink: number
-  gearSink: number[]
   ticks: number
   /** Seconds since the arrival began. */
   time: number
@@ -108,14 +111,15 @@ export function newWorld(props: Props): World {
     flakes: [],
     specks: [],
     notes: [],
-    pulses: [],
     mates: [],
     helpers: [],
     trouble: 0,
     faulty: 0,
     truckSink: 0,
     bossSink: 0,
-    gearSink: [0, 0, 0, 0],
+    liftSink: 0,
+    stowSink: 0,
+    rochesterSink: 0,
     ticks: 0,
     time: 0,
     idleFor: 0,
@@ -173,14 +177,15 @@ export function sense(w: World, props: Props, ground: Ground, beneath: readonly 
     w.fallen += mass(w) - before
     const place = w.at
     w.mates = place
-      ? [0, 1, 2, 3].map(i => ({
-          x: homeOf(place, i),
+      ? TEAM.map((_, i) => ({
+          x: stationOf(place, i).x,
           dir: -1,
           stride: i * 7,
           isRunning: false,
-          inside: w.idleFor > HOME_AFTER + 4 ? 1 : 0,
+          inside: sleepsInTruck(i) && w.idleFor > HOME_AFTER + 4 ? 1 : 0,
+          up: 1,
           busy: 0,
-          isOnErrand: false,
+          errand: 'none',
         }))
       : []
   }
@@ -189,15 +194,13 @@ export function sense(w: World, props: Props, ground: Ground, beneath: readonly 
     // The card plays again, from fresh snow.
     w.cap = 0
     w.idleFor = 0
-    for (const m of w.mates) m.inside = 0
+    for (const m of w.mates) [m.inside, m.up, m.errand] = [0, 1, 'none']
   }
   w.props = props
   props.calls.forEach((count, i) => {
-    const mate = w.mates[i]
-    const gear = w.at?.gear[i]
-    if (count <= at(w.seen.calls, i) || !mate || gear === undefined || isShowOn(w)) return
+    const mate = w.mates[whoRuns(TRADES[i] ?? 'audio')]
+    if (count <= at(w.seen.calls, i) || !mate || isShowOn(w)) return
     mate.busy = BUSY
-    if (w.pulses.length < 6) w.pulses.push({ x: gear, trade: i })
   })
   if (props.errors > w.seen.errors && !isShowOn(w)) {
     w.trouble = TROUBLE
@@ -209,9 +212,10 @@ export function sense(w: World, props: Props, ground: Ground, beneath: readonly 
   while (w.helpers.length > wanted) w.helpers.pop()
   while (w.helpers.length < wanted) {
     const i = w.helpers.length
-    const reach = (w.at?.truck ?? n) - CREW_WIDTH
+    const from = w.at ? w.at.stow + w.at.houseWidth : 0
+    const reach = (w.at?.rochester ?? n) - CREW_WIDTH - from
     const share = [0.15, 0.7, 0.42, 0.9][i] ?? 0.5
-    w.helpers.push({ x: share * reach, dir: i % 2 ? -1 : 1, stride: i * 5, isRunning: true })
+    w.helpers.push({ x: from + share * reach, dir: i % 2 ? -1 : 1, stride: i * 5, isRunning: true })
   }
 }
 
@@ -259,16 +263,15 @@ function act(w: World, place: Layout) {
     spray(w, truck.x + TRUCK_WIDTH / 2, -0.2, 9, 12)
     spray(w, truck.x + TRUCK_WIDTH / 2, -0.2, -9, 12)
   }
+  if (isAt(CUE.offices + 0.1)) spray(w, place.stow + place.houseWidth, -0.3, 2, 6)
+  if (isAt(CUE.offices + 0.5)) spray(w, place.rochester, -0.3, -2, 6)
   if (isAt(CUE.signUp + 0.1)) {
     for (const share of [0.1, 0.4, 0.6, 0.9]) {
       spray(w, place.sign + place.signWidth * share, -0.3, share < 0.5 ? -3 : 3, 6)
     }
   }
-  for (let i = 0; i < 4; i++) {
-    if (isAt(CUE.gear + i * CUE.gearEvery)) spray(w, (place.gear[i] ?? 0) + 2, -0.3, 2.5, 6)
-  }
-  for (const beat of [0, 0.7, 1.4, 2.1]) {
-    if (isAt(CUE.lights + beat)) party(w, place.sign + place.signWidth + 2 + beat * 11)
+  for (const beat of [0, 0.9, 1.8]) {
+    if (isAt(CUE.lights + beat)) party(w, place.lift + 1 + beat * 9)
   }
 }
 
@@ -284,34 +287,52 @@ function walk(m: Hand, goal: number, speed: number): boolean {
   return false
 }
 
+/** Rows a second up to a floor and down again. */
+const CLIMB = 3
+/** Runners leave in turn, this many ticks apart. */
+const TURN = 400
+
 function crew(w: World, place: Layout) {
+  const { isWorking } = w.props
   const isBedtime = w.idleFor > HOME_AFTER
   const door = place.truck - 3
+  let runner = 0
   w.mates.forEach((m, i) => {
+    if (isBoss(i)) return
+    const home = stationOf(place, i)
     m.busy = Math.max(0, m.busy - 1)
-    if (isBedtime) {
-      if (m.inside > 0 || walk(m, door - i * 0.5, 9)) m.inside = Math.min(1, m.inside + DT / 0.5)
+    if (isBedtime && sleepsInTruck(i)) {
+      m.up = Math.max(0, m.up - CLIMB * DT)
+      if (m.up > 0 && home.y < 0) return
+      if (m.inside > 0 || walk(m, door - (i % 4) * 0.5, 9)) m.inside = Math.min(1, m.inside + DT / 0.5)
       return
     }
     if (m.inside > 0) {
       m.inside = Math.max(0, m.inside - DT / 0.5)
-      if (m.inside === 0) m.x = door
+      if (m.inside === 0) [m.x, m.up] = [door, 0]
       return
     }
-    // In turn, each runs a cable to the sign and back.
-    if (w.props.isWorking && w.ticks % 480 === i * 120 + 20 && !m.busy) m.isOnErrand = true
-    if (m.isOnErrand && w.props.isWorking) {
-      if (walk(m, place.sign + place.signWidth - 5, 7)) m.isOnErrand = false
-    } else if (walk(m, homeOf(place, i), 7)) {
-      m.dir = -1
+    // Those on the road between the offices: over to the other side and back.
+    if (TEAM[i]?.isRunner) {
+      if (isWorking && w.ticks % (2 * TURN) === runner * TURN + 30) m.errand = 'out'
+      runner += 1
+    }
+    if (m.errand === 'out' && isWorking) {
+      // One brings the clipboard to the other office, one the cable to the job.
+      const goal = runner === 1 ? place.field + 3 * place.spot - 1 : place.rochester - CREW_WIDTH - 0.3
+      if (walk(m, goal, 10)) m.errand = 'none'
+    } else {
+      m.errand = 'none'
+      if (walk(m, home.x, m.up === 1 ? 10 : 9)) m.up = Math.min(1, m.up + CLIMB * DT)
     }
     if (m.isRunning && clear(w, m.x, m.x + CREW_WIDTH, 0.2) > 0.12) {
       spray(w, m.x + CREW_WIDTH / 2, -0.4, 2.5 * m.dir, 2)
     }
   })
+  const west = place.stow + place.houseWidth + 0.5
+  const east = place.rochester - CREW_WIDTH - 0.5
   for (const h of w.helpers) {
-    const reach = place.truck - CREW_WIDTH - 0.5
-    if (walk(h, h.dir > 0 ? reach : 0.5, 4.5)) {
+    if (walk(h, h.dir > 0 ? east : west, 4.5)) {
       h.dir = h.dir > 0 ? -1 : 1
       h.isRunning = true
     }
@@ -320,24 +341,26 @@ function crew(w: World, place: Layout) {
     }
   }
 
-  for (const p of w.pulses) p.x -= 22 * DT
-  w.pulses = w.pulses.filter(p => p.x > place.sign + place.signWidth * 0.82)
-
-  const speaker = place.gear[0] ?? 0
-  const isLoud = (w.mates[0]?.busy ?? 0) > 0 || w.props.isWorking
-  if (isLoud && w.ticks % (w.mates[0]?.busy ? 11 : 30) === 0 && w.notes.length < 5) {
-    w.notes.push({ x: speaker + 3, y: -gearHeight(0) - 0.2, age: 0, sway: w.ticks })
+  const audio = whoRuns('audio')
+  const mixer = stationOf(place, audio)
+  const isBusy = (w.mates[audio]?.busy ?? 0) > 0
+  if ((isBusy || isWorking) && w.ticks % (isBusy ? 11 : 30) === 0 && w.notes.length < 5) {
+    w.notes.push({ x: mixer.propX + 0.9, y: mixer.y - 1.3, age: 0, sway: w.ticks })
   }
   const isProud = w.props.outcome === 'answer' && !w.props.isWorking && w.idleFor < 3
   if (isProud && w.ticks % 14 === 0) {
-    party(w, place.truck - Math.random() * (place.truck - place.sign - place.signWidth))
+    party(w, place.lift + Math.random() * (place.rochester - place.lift))
   }
 }
 
 function targetDepth(w: World, c: number): number {
   const n = w.depth.length
   const drift = (w.props.isWorking || isShowOn(w) ? 0.34 : 0.6) * lump(c)
-  const low = drift * corner(c, n)
+  // The offices keep their doorsteps clear, so nobody at a desk is snowed in.
+  const isDoorstep =
+    w.at !== null && (c < w.at.stow + w.at.houseWidth || c >= Math.floor(w.at.rochester))
+  const low = Math.min(isDoorstep ? 0.3 : Infinity, drift * corner(c, n))
+  if (isDoorstep) return Math.min(low, w.room[c] ?? Infinity)
   if (w.idleFor < HOME_AFTER || !w.at) return Math.min(low, w.room[c] ?? Infinity)
   // Left alone, it drifts up against the truck, highest at the tail.
   const x = c + 0.5 - w.at.truck
@@ -413,7 +436,7 @@ function weather(w: World, ground: Ground, rows: number) {
     m.age += DT
     m.y -= 1.3 * DT
   }
-  w.notes = w.notes.filter(m => m.age < 1.7 && -m.y < headroom(w.room, m.x))
+  w.notes = w.notes.filter(m => m.age < 1 && -m.y < headroom(w.room, m.x))
 }
 
 const ease = (now: number, goal: number) => now + clamp(goal - now, -4 * DT, 4 * DT)
@@ -424,13 +447,17 @@ function duck(w: World, place: Layout, isInstant: boolean) {
   const goal = isShowOn(w) ? 0 : sinkFor(w.room, place.truck, TRUCK_WIDTH, TRUCK_HEIGHT)
   w.truckSink = move(w.truckSink, goal)
   // His hat and flag reach this far above the ground.
-  const bossTop = TRUCK_HEIGHT + 11 * PH
+  const bossTop = TRUCK_HEIGHT + 8 * PH + 1
   const bossGoal = isShowOn(w) ? 0 : sinkFor(w.room, place.truck, 26 * PW, bossTop)
-  w.bossSink = move(w.bossSink, Math.min(bossGoal, 13 * PH))
-  w.gearSink = w.gearSink.map((s, i) => {
-    const height = gearHeight(i)
-    return move(s, isShowOn(w) ? 0 : sinkFor(w.room, place.gear[i] ?? 0, 12 * PW, height))
-  })
+  w.bossSink = move(w.bossSink, Math.min(bossGoal, 15 * PH))
+  const isOn = isShowOn(w)
+  const lift = isOn ? 0 : sinkFor(w.room, place.lift, place.desk, LIFT_HEIGHT + NAMED_HEIGHT)
+  w.liftSink = move(w.liftSink, Math.min(lift, LIFT_HEIGHT - 0.3))
+  w.stowSink = move(w.stowSink, isOn ? 0 : houseSink(w.room, place.stow, place.houseWidth))
+  w.rochesterSink = move(
+    w.rochesterSink,
+    isOn ? 0 : houseSink(w.room, place.rochester, place.houseWidth),
+  )
 }
 
 export function step(w: World, rows: number, isMotionReduced: boolean) {
@@ -445,11 +472,11 @@ export function step(w: World, rows: number, isMotionReduced: boolean) {
     w.flakes = []
     w.specks = []
     w.notes = []
-    w.pulses = []
     w.mates.forEach((m, i) => {
-      m.x = homeOf(place, i)
+      m.x = stationOf(place, i).x
       m.isRunning = false
-      m.inside = w.idleFor > HOME_AFTER ? 1 : 0
+      m.up = 1
+      m.inside = sleepsInTruck(i) && w.idleFor > HOME_AFTER ? 1 : 0
     })
   } else {
     if (isShowOn(w)) act(w, place)

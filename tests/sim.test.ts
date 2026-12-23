@@ -3,9 +3,10 @@ import { expect, test } from 'claude-code/testing'
 
 import { ART, packed } from '../hooks/drawings'
 import { LOGO } from '../hooks/logo'
-import { CUE, gearHeight, layOut, squareAt, TILES, truckAt } from '../hooks/show'
+import { crewAt, CUE, HOUSE_HEIGHT, layOut, squareAt, stationOf, TILES, truckAt } from '../hooks/show'
 import { isAsleep, mass, newWorld, readClock, sense, step, toSave } from '../hooks/sim'
 import type { Props } from '../hooks/sim'
+import { sleepsInTruck, TEAM, TOSSERS, whoRuns, ZAC } from '../hooks/team'
 import { TRUCK } from '../hooks/truck'
 
 const BOX = { x: 20, y: 7.2, columns: 80 }
@@ -41,8 +42,8 @@ function play(
 
 test('no snow is made or lost, and none stands in cliffs', () => {
   const { w, steepest } = play(120, t => ({
-    isWorking: t > 17 && t < 70,
-    helpers: t > 20 && t < 60 ? 4 : 0,
+    isWorking: t > 27 && t < 75,
+    helpers: t > 30 && t < 65 ? 4 : 0,
     calls: [Math.floor(t / 4), Math.floor(t / 5), Math.floor(t / 3), Math.floor(t / 2)],
     errors: t > 40 ? 1 : 0,
   }))
@@ -52,14 +53,15 @@ test('no snow is made or lost, and none stands in cliffs', () => {
 })
 
 test('left alone, the crew go in, snow banks up and all comes to rest', () => {
-  const { w } = play(260, () => ({ outcome: 'answer' }))
-  expect(w.mates.every(m => m.inside === 1)).toBe(true)
+  const { w } = play(275, () => ({ outcome: 'answer' }))
+  // Those with an office stay in it; the rest sit in the truck.
+  expect(w.mates.every((m, i) => (m.inside === 1) === sleepsInTruck(i))).toBe(true)
   expect(Math.max(...w.depth) > 1).toBe(true)
   expect(isAsleep(w)).toBe(true)
 
   // And work brings them out again.
   for (let i = 0; i < 200; i++) {
-    readClock(w, 261_000 + i * 50)
+    readClock(w, 276_000 + i * 50)
     sense(w, { ...QUIET, isWorking: true }, BOX, [])
     step(w, 11, false)
   }
@@ -67,14 +69,16 @@ test('left alone, the crew go in, snow banks up and all comes to rest', () => {
   expect(w.cap).toBe(0)
 })
 
-test('after the arrival, snow, truck, gear and boss keep below the text', () => {
+test('after the arrival, snow, truck, offices and boss keep below the text', () => {
   const low = { x: 20, y: 5, columns: 80, rows: 1, kind: 'conversation' } as const
   const { w } = play(180, () => ({ outcome: 'answer' }), [low])
   const room = BOX.y - low.y - low.rows
   expect(Math.max(...w.depth) <= room + 0.01).toBe(true)
   const tall = (TRUCK.length / 2) * 0.145
   expect(tall - w.truckSink <= room + 0.01).toBe(true)
-  expect(w.gearSink.every((s, i) => gearHeight(i) - s <= room + 0.01)).toBe(true)
+  for (const sink of [w.stowSink, w.rochesterSink]) {
+    expect(HOUSE_HEIGHT - sink <= room + 0.01).toBe(true)
+  }
 })
 
 test('what was saved comes back; what is broken is left', () => {
@@ -95,20 +99,61 @@ test('every width gets a layout with nothing on top of anything, or none', () =>
   for (let n = 20; n < 220; n++) {
     const at = layOut(n)
     if (!at) {
-      expect(n < 50).toBe(true)
+      expect(n < 60).toBe(true)
       continue
     }
     const edges = [
-      at.tree ?? 0,
-      ...(at.tree === null ? [] : [at.tree + 3.52]),
-      at.sign,
-      at.sign + at.signWidth,
-      ...at.gear.flatMap(x => [x, x + 3.84]),
+      at.stow,
+      at.stow + at.houseWidth,
+      ...(at.tree === null ? [] : [at.tree, at.tree + 3.52]),
+      at.field,
+      at.field + 5 * at.spot,
+      at.lift,
+      at.lift + 4.4,
       at.truck,
       at.truck + 16.64,
+      at.rochester,
+      at.rochester + at.houseWidth,
       n,
     ]
     edges.forEach((e, i) => expect(e >= (edges[i - 1] ?? 0) - 0.01).toBe(true))
+  }
+})
+
+test('names at their posts never run into each other', () => {
+  for (let n = 60; n < 200; n++) {
+    const at = layOut(n)
+    if (!at) throw new Error('no layout')
+    const plates = TEAM.flatMap((p, i) => {
+      if (i === ZAC || p.post.at === 'lift') return []
+      const { x, y } = stationOf(at, i)
+      const isUp = at.isStaggered && p.post.at === 'field' && p.post.spot % 2 === 1
+      return [{ row: `${y}${isUp}`, from: x - p.name.length * 0.36, to: x + p.name.length * 0.36 }]
+    })
+    for (const a of plates) {
+      for (const b of plates) {
+        if (a !== b && a.row === b.row && a.from <= b.from) expect(a.to <= b.from + 0.35).toBe(true)
+      }
+    }
+  }
+})
+
+test('everyone is out of the truck and at their post before the lights go on', () => {
+  for (const n of [60, 80, 118, 200]) {
+    const at = layOut(n)
+    if (!at) throw new Error('no layout')
+    TEAM.forEach((_, i) => {
+      if (i !== ZAC) expect(crewAt(CUE.toss, at, i)?.isHome).toBe(true)
+    })
+    // One at a time: nobody hops out on another's heels.
+    expect(CUE.hopEvery >= 0.5).toBe(true)
+    // The four who throw are in place before their turn.
+    TOSSERS.forEach((i, order) => {
+      expect(crewAt(CUE.toss + order * CUE.tossEvery - 0.05, at, i)?.isHome).toBe(true)
+    })
+  }
+  for (const trade of ['audio', 'video', 'lighting', 'control'] as const) {
+    expect(whoRuns(trade) >= 0).toBe(true)
   }
 })
 

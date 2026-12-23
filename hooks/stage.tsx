@@ -1,6 +1,6 @@
 import type { ClientModule } from 'claude-code'
 
-import { GEAR, LAMP, PH, PW, treeArt } from './art'
+import { LAMP, PH, PW, treeArt } from './art'
 import { makePen, toRuns } from './draw'
 import { ART, packed } from './drawings'
 import { findGround, guessGround, measureRoom } from './ground'
@@ -8,32 +8,43 @@ import type { Ground } from './ground'
 import { LOGO_COLORS } from './logo'
 import {
   CUE,
-  gearHeight,
-  gearRise,
+  crewAt,
   hasTile,
+  LIFT_HEIGHT,
+  NAMED_HEIGHT,
+  officeRise,
+  HOUSE_HEIGHT,
+  houseSink,
+  isFloorLit,
   layOut,
   logoCorner,
-  POSTS,
   signRise,
   sinkFor,
+  stationOf,
+  STOREY,
   TRADES,
 } from './show'
+import type { Layout } from './show'
 import { MS, TROUBLE } from './sim'
 import type { Props } from './sim'
+import { TEAM } from './team'
 
 /**
- * What stands still: the sign, the gear, the tree and the ribbon. It has far
+ * What stands still: the offices, the sign, the tree and the ribbon. It has far
  * more pixels than the crew, so it is drawn apart, and only when it changes.
+ * It is mounted twice, once a part, as the app limits how much one may draw.
  */
+type Part = 'rooms' | 'sign'
+type StageProps = Props & { part: Part }
 type Stage = {
-  props: Props
+  props: StageProps
   ground: Ground | null
   room: number[]
   ticks: number
   idleTicks: number
   trouble: number
   seenErrors: number
-  sinks: { sign: number; ribbon: number; tree: number; gear: number[] }
+  sinks: { sign: number; ribbon: number; tree: number; stow: number; rochester: number; lift: number }
   drawn: string
 }
 
@@ -52,7 +63,7 @@ const BULBS = ['#ff4b41', '#ffd35a', '#3fc476']
 /** While something is broken the frame blinks red. */
 const ALARM = ['#ff3b30', '#4a2320']
 const RIBBON_WIDTH = (ART.ribbon?.[0]?.length ?? 0) * PW
-const RIBBON_TOP = 6.35
+const RIBBON_TOP = 5.95
 /** The lights stop taking turns this long after Claude has gone quiet. */
 const TWINKLE_TICKS = (150 * 1000) / MS
 
@@ -60,7 +71,7 @@ const timeOf = (s: Stage, isMotionReduced: boolean) =>
   isMotionReduced ? CUE.end : (Date.now() - s.props.startedAt) / 1000
 
 /** Everything the drawing depends on, so that no change means no redraw. */
-function look(s: Stage, isMotionReduced: boolean) {
+function look(s: Stage, place: Layout, isMotionReduced: boolean) {
   const time = timeOf(s, isMotionReduced)
   const isLit = time >= CUE.lights
   const isTwinkling = isLit && !isMotionReduced && s.idleTicks < TWINKLE_TICKS
@@ -68,20 +79,32 @@ function look(s: Stage, isMotionReduced: boolean) {
   const isFaulty = s.trouble > 0
   const near = (v: number) => Math.round(v / PH) * PH
 
+  if (s.props.part === 'rooms') {
+    return {
+      part: 'rooms' as const,
+      isLit,
+      beat: beat % 3,
+      fault: isFaulty ? s.props.faulty : -1,
+      flip: s.props.isWorking && !isMotionReduced ? Math.floor(s.ticks / 24) % 2 : 0,
+      isManned: TEAM.map((_, i) => time >= CUE.end || crewAt(time, place, i)?.isHome === true),
+      stow: [0, 1].map(f => isFloorLit(time, place, 'stow', f)),
+      rochester: [0, 1].map(f => isFloorLit(time, place, 'rochester', f)),
+      tree: near(s.sinks.tree),
+      stowSink: near(s.sinks.stow + (1 - officeRise(time, 0)) * (HOUSE_HEIGHT + 0.5)),
+      rochesterSink: near(s.sinks.rochester + (1 - officeRise(time, 1)) * (HOUSE_HEIGHT + 0.5)),
+      liftSink: near(s.sinks.lift),
+    }
+  }
+
   return {
+    part: 'sign' as const,
     isLit,
     beat,
     fault: isFaulty ? s.props.faulty : -1,
     blink: isFaulty ? Math.floor(s.trouble / 6) : 0,
     sign: near(signRise(time) * 100) / 100,
     tiles: [0, 1, 2, 3].map(i => hasTile(time, i)),
-    gear: [0, 1, 2, 3].map(i => near(gearRise(time, i) * 100) / 100),
-    sinks: {
-      sign: near(s.sinks.sign),
-      ribbon: near(s.sinks.ribbon),
-      tree: near(s.sinks.tree),
-      gear: s.sinks.gear.map(near),
-    },
+    sinks: { sign: near(s.sinks.sign), ribbon: near(s.sinks.ribbon) },
   }
 }
 
@@ -97,14 +120,92 @@ function duck(s: Stage, isMotionReduced: boolean) {
   s.sinks = {
     // All or nothing: a logo is not for cutting in half.
     sign: move(s.sinks.sign, !isShowOn && sinkFor(s.room, place.sign, place.signWidth, tall) > 0 ? tall + 0.4 : 0),
-    ribbon: sink(s.sinks.ribbon, ribbon, (s.ground?.columns ?? 0) - ribbon, RIBBON_TOP),
+    ribbon: sink(s.sinks.ribbon, ribbon, place.rochester - ribbon, RIBBON_TOP),
     tree: sink(s.sinks.tree, place.tree ?? 0, 11 * PW, 16 * PH),
-    gear: s.sinks.gear.map((g, i) => sink(g, place.gear[i] ?? 0, 12 * PW, gearHeight(i))),
+    stow: move(s.sinks.stow, isShowOn ? 0 : houseSink(s.room, place.stow, place.houseWidth)),
+    rochester: move(
+      s.sinks.rochester,
+      isShowOn ? 0 : houseSink(s.room, place.rochester, place.houseWidth),
+    ),
+    lift: Math.min(
+      LIFT_HEIGHT - 0.3,
+      sink(s.sinks.lift, place.lift, place.desk, LIFT_HEIGHT + NAMED_HEIGHT),
+    ),
   }
 }
 
-const StageView: ClientModule<Props, Stage> = (props, surface) => {
-  const { Box } = surface.elements
+const ROOF = { stow: '#23623f', rochester: '#8f2a2c' }
+
+/** An office with its front taken off, so the people in it can be seen. */
+function drawOffice(
+  pen: ReturnType<typeof makePen>,
+  place: Layout,
+  office: 'stow' | 'rochester',
+  isLit: readonly boolean[],
+  sink: number,
+  beat: number,
+) {
+  if (sink > HOUSE_HEIGHT) return
+  const x = place[office]
+  const width = place.houseWidth
+  const top = -HOUSE_HEIGHT + sink
+  const band = HOUSE_HEIGHT - 2 * STOREY
+  const wall = 0.36
+  pen.stand(x, top + band, width, 2 * STOREY, '#a98563')
+  for (const floor of [0, 1]) {
+    const y = -(floor + 1) * STOREY + sink
+    // The street door stands open, on the side of the job.
+    const isOpen = floor === 0
+    const left = x + (isOpen && office === 'rochester' ? 0 : wall)
+    const right = x + width - (isOpen && office === 'stow' ? 0 : wall)
+    pen.stand(left, y, right - left, STOREY - PH / 2, isLit[floor] ? '#44536e' : '#1c222c')
+  }
+  pen.stand(x - 0.25, top, width + 0.5, band, ROOF[office])
+  const sign = ART[office] ?? []
+  const across = (sign[0]?.length ?? 0) * PW
+  const scale = Math.min(1, (width - 0.4) / across)
+  pen.draw(packed(office), x + (width - across * scale) / 2, top + (1 + 2.5 * (1 - scale)) * PH, {
+    scale,
+    inks: { F: isLit[0] || isLit[1] ? '#ffffff' : '#9aa0a8' },
+  })
+  // Snow on the roof, bulbs along its edge.
+  for (const [from, share, deep] of [[0, 0.3, 1], [0.28, 0.42, 2], [0.68, 0.32, 1]] as const) {
+    const w = (width + 0.7) * share
+    pen.stand(x - 0.35 + (width + 0.7) * from, top - deep * PH, w, deep * PH + 0.03, '#f3f8ff')
+  }
+  for (let i = 0, px = x; px < x + width; i++, px += 1.3) {
+    pen.stand(px, top + band, PW, PH, beat < 0 ? '#4d525a' : BULBS[(i + beat) % 3] ?? '')
+  }
+}
+
+/** With the trade's power out, its gear goes dark. */
+const DEAD = { F: '#4d525a', Y: '#4d525a', G: '#4d525a', M: '#4d525a', E: '#3a3f47', C: '#4d525a' }
+
+/** What each of the team works with, beside their post. */
+function drawProps(
+  pen: ReturnType<typeof makePen>,
+  place: Layout,
+  now: { isManned: boolean[]; fault: number; flip: number },
+  sinks: { stow: number; rochester: number; lift: number },
+) {
+  TEAM.forEach((person, i) => {
+    const { y, propX, hasProp } = stationOf(place, i)
+    const { at } = person.post
+    if (!hasProp || !person.prop || !now.isManned[i]) return
+    const sink = at === 'stow' || at === 'rochester' || at === 'lift' ? sinks[at] : 0
+    const floor = y + sink
+    if (y === 0 ? sink > 0.2 : floor > 0.05) return
+    const isDead = now.fault >= 0 && person.trade === TRADES[now.fault]
+    const frame = isDead ? 0 : (now.flip + i) % 2
+    // On the ground it stands a little into the snow.
+    pen.draw(packed(`${person.name}${frame}`), propX, (floor || -0.18) - 8 * PH, {
+      inks: isDead ? DEAD : {},
+    })
+  })
+}
+
+const StageView: ClientModule<StageProps, Stage> = (props, surface) => {
+  const { Box, Text } = surface.elements
   const { columns, rows } = surface
 
   let s = surface.state
@@ -117,7 +218,7 @@ const StageView: ClientModule<Props, Stage> = (props, surface) => {
       idleTicks: 0,
       trouble: 0,
       seenErrors: props.errors,
-      sinks: { sign: 0, ribbon: 0, tree: 0, gear: [0, 0, 0, 0] },
+      sinks: { sign: 0, ribbon: 0, tree: 0, stow: 0, rochester: 0, lift: 0 },
       drawn: '',
     }
     surface.setState(s)
@@ -133,7 +234,8 @@ const StageView: ClientModule<Props, Stage> = (props, surface) => {
       now.trouble = Math.max(0, now.trouble - 1)
       duck(now, surface.isMotionReduced)
       if (!surface.isWindowFocused && !now.props.isWorking) return
-      if (JSON.stringify(look(now, surface.isMotionReduced)) !== now.drawn) {
+      const place = layOut(Math.floor(now.ground.columns))
+      if (place && JSON.stringify(look(now, place, surface.isMotionReduced)) !== now.drawn) {
         surface.setState({ ...now })
       }
     })
@@ -150,52 +252,36 @@ const StageView: ClientModule<Props, Stage> = (props, surface) => {
   s.seenErrors = props.errors
   s.props = props
 
-  const now = look(s, surface.isMotionReduced)
+  const now = look(s, place, surface.isMotionReduced)
   s.drawn = JSON.stringify(now)
-  const pen = makePen(Box, ground)
+  const pen = makePen({ Box, Text }, ground)
   const { beat, isLit } = now
 
-  if (place.tree !== null) {
-    const tree = treeArt(beat % 3)
-    pen.draw(toRuns(`tree${beat % 3}`, tree), place.tree, -tree.length * PH + now.sinks.tree)
-  }
+  if (now.part === 'rooms') {
+    if (place.tree !== null) {
+      const tree = treeArt(beat)
+      pen.draw(toRuns(`tree${beat}`, tree), place.tree, -tree.length * PH + now.tree)
+    }
+    drawOffice(pen, place, 'stow', now.stow, now.stowSink, isLit ? beat : -1)
+    drawOffice(pen, place, 'rochester', now.rochester, now.rochesterSink, isLit ? beat : -1)
+    const sinks = { stow: now.stowSink, rochester: now.rochesterSink, lift: now.liftSink }
+    drawProps(pen, place, now, sinks)
 
-  // The gear, with its lamps and screens live once the power is on.
-  const colors = ['#f2b632', '#c86bd6', '#5fa8d3', '#ff5a4d', '#3fc476', '#f2b632']
-  TRADES.forEach((trade, i) => {
-    const art = GEAR[trade]
-    const rise = now.gear[i] ?? 0
-    if (rise <= 0) return
-    const isDead = !isLit || now.fault === i
-    const led = (n: number, on: string) =>
-      isDead ? '#272a30' : (beat + n) % 3 === 0 ? '#3a3f47' : on
-    pen.draw(
-      packed(trade),
-      place.gear[i] ?? 0,
-      -art.length * PH * rise + (now.sinks.gear[i] ?? 0),
-      {
-        inks:
-          trade === 'control'
-            ? {
-                a: led(0, '#3fc476'),
-                b: led(1, '#f2b632'),
-                d: led(2, '#5fa8d3'),
-                E: isDead ? '#272a30' : '#2f6fb0',
-                F: isDead ? '#3a3f47' : '#dcecff',
-              }
-            : trade === 'lighting'
-              ? { Z: isDead ? '#3a3f47' : colors[beat], F: isDead ? '#4d525a' : '#ffffff' }
-              : { Z: isDead ? '#3a3f47' : '#ff3b30', C: isDead ? '#4d525a' : '#7db7e8' },
-      },
+    return (
+      <Box width={columns} height={rows}>
+        {pen.boxes}
+      </Box>
     )
-  })
+  }
 
   if (now.sign > 0) {
     const { sign: x, signWidth, signHeight } = place
     const top = -signHeight * now.sign + now.sinks.sign
-    const board = signHeight - POSTS * PH
-    for (const share of [0.16, 0.8]) {
-      pen.stand(x + signWidth * share, top + board, 3 * PW, signHeight + 1, FRAME)
+    const board = signHeight - place.legs
+    // Its posts stand between people, not through them.
+    const isWide = signWidth > 3 * place.spot
+    for (const post of isWide ? [1, 4] : [2, 3]) {
+      pen.stand(place.field + post * place.spot - 1.5 * PW, top + board, 2 * PW, signHeight + 1, FRAME)
     }
     pen.stand(x, top, signWidth, board, FRAME)
     pen.stand(x + PW, top + PH, signWidth - 2 * PW, board - 2 * PH, isLit ? PLATE : DARK_PLATE)
@@ -203,11 +289,12 @@ const StageView: ClientModule<Props, Stage> = (props, surface) => {
     const corner = logoCorner(place)
     const inks = isLit ? LOGO_COLORS : DARK_LOGO
     const logoTop = corner.y + signHeight + top
-    pen.draw(packed(place.logoWidth > 24 ? 'letters' : 'mark'), corner.x, logoTop, { inks })
+    const scale = place.logoScale
+    pen.draw(packed(place.logoWidth > 24 ? 'letters' : 'mark'), corner.x, logoTop, { inks, scale })
     now.tiles.forEach((isUp, i) => {
       if (!isUp) return
       const mine = now.fault === i ? DARK_LOGO : inks
-      pen.draw(packed(`square${i}`), corner.x, logoTop, { inks: mine })
+      pen.draw(packed(`square${i}`), corner.x, logoTop, { inks: mine, scale })
     })
 
     // Christmas bulbs run round the frame.
@@ -238,12 +325,11 @@ const StageView: ClientModule<Props, Stage> = (props, surface) => {
     }
   }
 
-  // The ribbon hangs from the sign to a pole at the far end.
+  // The ribbon hangs from the sign to the Rochester roof.
   const from = place.sign + place.signWidth
-  const to = ground.columns - 0.5
-  const isRoomy = ground.y >= RIBBON_TOP && to - from > RIBBON_WIDTH + 4
+  const to = place.rochester
+  const isRoomy = ground.y >= RIBBON_TOP && to - from > RIBBON_WIDTH + 1
   if (isLit && isRoomy && now.sinks.ribbon < 0.3) {
-    pen.stand(to, -RIBBON_TOP, PW, RIBBON_TOP, FRAME)
     const middle = (from + to) / 2
     const steps = 26
     const heightAt = (u: number) => -RIBBON_TOP + 0.35 + 1.1 * 4 * u * (1 - u) * 0.35

@@ -3,15 +3,16 @@ import type { ClientModule } from 'claude-code'
 import {
   BOSS,
   CARRIED,
-  CREW,
+  CLIPBOARD,
   ELF_HAT,
+  ELF_HEAD,
   FLAG,
   HARD_HAT,
-  ELF_HEAD,
   HEAD,
   LOADS,
   NOTE,
   PH,
+  PHONES,
   PW,
   SANTA_HAT,
   WRENCH,
@@ -25,15 +26,21 @@ import {
   CREW_WIDTH,
   CUE,
   flyingTile,
-  gearHeight,
+  isBoss,
+  LIFT_HEIGHT,
+  NAME_HEIGHT,
+  officeRise,
+  stationOf,
   TILES,
+  TRADES,
   TRUCK_HEIGHT,
   TRUCK_WIDTH,
   truckAt,
 } from './show'
 import type { Layout, TruckPose } from './show'
 import { isAsleep, isShowOn, MS, newWorld, readClock, sense, step, toSave, TROUBLE } from './sim'
-import type { Props, World } from './sim'
+import type { Mate, Props, World } from './sim'
+import { sleepsInTruck, TEAM, whoRuns, ZAC } from './team'
 import { TRUCK, WHEELS } from './truck'
 
 const SNOW = '#cfdceb'
@@ -70,13 +77,15 @@ function drawTruck(pen: Pen, w: World, pose: TruckPose) {
   const isAloft = pose.y < 0 || x < 0
   const free = { isFree: isAloft }
   const { isWorking, outcome } = w.props
-  const isHome = !isShow && w.mates.every(m => m.inside === 1)
+  const isHome = !isShow && w.mates.every((m, i) => m.inside === 1 || !sleepsInTruck(i))
   const bossIsOut = isShow ? w.time >= CUE.boss : true
 
   // Behind the bed's rail: the crew on the way in, the boss, his flag.
   if (isShow) {
     for (let i = 0; i < 4; i++) {
-      if (w.time >= CUE.hop + i * CUE.hopEvery) continue
+      // The bed fills up again behind each one who hops out, to the last.
+      const waiting = TEAM.length - 1 - Math.floor((w.time - CUE.hop) / CUE.hopEvery + 1)
+      if (w.time >= CUE.hop && i >= waiting) continue
       const nod = (w.ticks + i * 3) % 8 < 4 ? PH / 2 : 0
       const headY = y + ((ROOF[2 + i * 5] ?? 4) - 7) * PH + nod
       pen.draw(toRuns('elf-head', ELF_HEAD), x + i * 5 * PW, headY, free)
@@ -96,6 +105,9 @@ function drawTruck(pen: Pen, w: World, pose: TruckPose) {
     pen.draw(toRuns(`boss-${mood}`, BOSS[mood]), bossX, bossY)
     const droop = mood === 'sad' ? 1 : 0
     pen.draw(toRuns('santa', SANTA_HAT), bossX, bossY + (droop - 3) * PH)
+    if (u === 1 && w.bossSink < 0.3) {
+      pen.label(TEAM[ZAC]?.name ?? '', bossX + 6 * PW, bossY - 3 * PH - NAME_HEIGHT)
+    }
   }
 
   const isDriving = isShow && w.time < CUE.boss
@@ -104,6 +116,7 @@ function drawTruck(pen: Pen, w: World, pose: TruckPose) {
   if (isDriving) {
     // Claude at the wheel.
     pen.draw(toRuns('head', HEAD), x + 30 * PW, y + 2 * PH, free)
+    if (w.time > CUE.park) pen.label(TEAM[ZAC]?.name ?? '', x + 32 * PW, y - NAME_HEIGHT - 0.1)
   }
   if (isHome) {
     pen.draw(toRuns('head', HEAD), x + 21 * PW, y + 2 * PH)
@@ -139,115 +152,192 @@ type Pose = {
   y: number
   isRunning: boolean
   isCheering: boolean
+  isAsleep?: boolean
   stride: number
 }
+type Hat = 'elf' | 'hard' | 'phones' | 'santa'
+/** Each hat, and how far it comes down over the head. */
+const HATS: Record<Hat, readonly [readonly string[], number]> = {
+  elf: [ELF_HAT, 0],
+  hard: [HARD_HAT, 0.5],
+  phones: [PHONES, 3],
+  santa: [SANTA_HAT, 0],
+}
 
-function drawCrab(pen: Pen, { x, y, isRunning, isCheering, stride }: Pose, hat: 'elf' | 'hard') {
-  const pose = isCheering ? 'up' : isRunning && stride % 6 < 3 ? 'stride' : 'stand'
-  const hop = isCheering && stride % 12 < 6 ? PH * 1.5 : isRunning && stride % 6 < 3 ? PH / 2 : 0
-  const top = y - CREW.stand.length * PH - hop
-  const cover = hat === 'elf' ? ELF_HAT : HARD_HAT
-  pen.draw(toRuns(pose, CREW[pose]), x, top)
-  pen.draw(toRuns(hat, cover), x, top - cover.length * PH + (hat === 'elf' ? 0 : PH / 2))
+/** Draws one, and returns where the top of the hat is. */
+function drawCrab(pen: Pen, pose: Pose, hat: Hat) {
+  const { x, y, isRunning, isCheering, stride } = pose
+  const isStriding = isRunning && stride % 6 < 3
+  const body = pose.isAsleep ? 'sleeping' : isCheering ? 'up' : isStriding ? 'stride' : 'stand'
+  const hop = isCheering && stride % 12 < 6 ? PH : isStriding ? PH / 2 : 0
+  const top = y - 5 * PH - hop
+  const [art, over] = HATS[hat]
+  pen.draw(packed(body), x, top)
+  pen.draw(toRuns(hat, art), x, top - (art.length - over) * PH)
 
-  return top - cover.length * PH
+  return top - 3 * PH
 }
 
 /** Boots stand a little into the snow. */
 const footing = (w: World, x: number) =>
   -Math.min(0.3, (w.depth[Math.floor(x + CREW_WIDTH / 2)] ?? 0) * 0.6)
 
-function drawShowCrew(pen: Pen, w: World, place: Layout) {
-  for (let i = 0; i < 4; i++) {
-    const tile = TILES[i]
-    const c = crewAt(w.time, place, i)
-    if (c && tile) {
-      const y = c.y || footing(w, c.x)
-      const top = drawCrab(pen, { ...c, y, stride: w.ticks + i * 3 }, 'elf')
-      if (c.hasTile) {
-        pen.draw(toRuns('carried', CARRIED), c.x, top - (CARRIED.length - 1) * PH, { inks: LOGO_COLORS })
-      }
-    }
-    const air = flyingTile(w.time, place, i)
-    if (air && tile) pen.draw(toRuns(`tile${i}`, tile.art), air.x, air.y, { inks: LOGO_COLORS })
-  }
+/** How far the floor under a post has sunk, or null once it is out of sight. */
+function floorOf(w: World, place: Layout, i: number): number | null {
+  const at = TEAM[i]?.post.at
+  const { y } = stationOf(place, i)
+  const sink = at === 'stow' ? w.stowSink : at === 'rochester' ? w.rochesterSink : at === 'lift' ? w.liftSink : 0
+  if (y === 0) return sink > 0.2 ? null : 0
+
+  return y + sink > 0.05 ? null : y + sink
 }
+
+/** A name over someone at their post; with little room every other goes higher. */
+function drawName(pen: Pen, w: World, place: Layout, i: number, x: number, top: number) {
+  const person = TEAM[i]
+  if (!person) return
+  const { post } = person
+  const raised = place.isStaggered && post.at === 'field' && post.spot % 2 ? NAME_HEIGHT : 0
+  const y = top - NAME_HEIGHT - 0.03 - raised
+  const room = w.room[Math.floor(x + CREW_WIDTH / 2)] ?? Infinity
+  if (!isShowOn(w) && -y > room) return
+  // On the lift the name keeps clear of the sign beside it.
+  pen.label(person.name, x + CREW_WIDTH / 2 + (post.at === 'lift' ? 1.7 : 0), y)
+}
+
+function drawShowCrew(pen: Pen, w: World, place: Layout) {
+  TEAM.forEach((person, i) => {
+    if (isBoss(i)) return
+    const c = crewAt(w.time, place, i)
+    if (!c) return
+    const y = c.y || footing(w, c.x)
+    const top = drawCrab(pen, { ...c, y, stride: w.ticks + i * 3 }, person.hat)
+    if (c.tile >= 0) {
+      pen.draw(toRuns('carried', CARRIED), c.x, top - (CARRIED.length - 1) * PH, { inks: LOGO_COLORS })
+    }
+    // The name comes along from the first hop, over whatever they carry.
+    drawName(pen, w, place, i, c.x, y - (c.tile >= 0 ? 13.5 : 8) * PH)
+  })
+  TILES.forEach((tile, order) => {
+    const air = flyingTile(w.time, place, order)
+    if (!air) return
+    pen.draw(toRuns(`tile${order}`, tile.art), air.x, air.y, {
+      inks: LOGO_COLORS,
+      scale: place.logoScale,
+    })
+  })
+}
+
+const isAway = (m: Mate, home: number) => Math.abs(m.x - home) > 0.6
 
 function drawCrew(pen: Pen, w: World, place: Layout) {
   const { isWorking, outcome } = w.props
   const isProud = outcome === 'answer' && !isWorking && w.idleFor < 5
+  const stuck = w.trouble > 0 ? whoRuns(TRADES[w.faulty] ?? 'audio') : -1
+  const names: { i: number; x: number; top: number; isMoving: boolean }[] = []
 
   w.mates.forEach((m, i) => {
-    if (m.inside === 1) return
-    const isFixing = w.trouble > 0 && w.faulty === i
+    const person = TEAM[i]
+    if (isBoss(i) || !person || m.inside === 1) return
+    const home = stationOf(place, i)
+    const away = isAway(m, home.x)
+    const floor = floorOf(w, place, i)
+    if (floor === null && !away) return
     const u = m.inside
-    const bed = place.truck + (2 + i * 3) * PW
+    const bed = place.truck + (2 + (i % 4) * 3) * PW
     const x = u > 0 ? m.x + (bed - m.x) * u : m.x
-    const y = u > 0 ? -1.6 * u - 5 * u * (1 - u) : footing(w, m.x)
-    const isCheering = !m.isRunning && (isProud || m.busy > 0)
-    const top = drawCrab(pen, { ...m, x, y, isCheering, stride: isCheering ? w.ticks : m.stride }, 'elf')
-    if (m.isOnErrand && m.isRunning) {
-      // A reel of cable for the sign.
-      pen.draw(toRuns('load2', LOADS[2] ?? []), x, top - 4 * PH)
+    const ground = footing(w, m.x)
+    const y = u > 0 ? -1.6 * u - 5 * u * (1 - u) : away || !floor ? ground : Math.min(ground, floor * m.up)
+    // At work an arm goes up now and then, each in their own time.
+    const isWaving = isWorking && (w.ticks + i * 17) % 140 < 8
+    const isCheering = !m.isRunning && (isProud || m.busy > 0 || isWaving)
+    const isDozing = !sleepsInTruck(i) && w.idleFor > 20
+    const stride = isProud || m.busy > 0 ? w.ticks + i * 3 : isCheering ? 7 : m.stride
+    const top = drawCrab(pen, { ...m, x, y, isCheering, isAsleep: isDozing, stride }, person.hat)
+    if (u === 0) names.push({ i, x, top: y - 8 * PH, isMoving: m.isRunning })
+    if (m.isRunning && person.isRunner && m.errand === 'out') {
+      if (person.name === 'Heather') {
+        pen.draw(toRuns('clipboard', CLIPBOARD), x + 7.5 * PW, y - 5 * PH)
+      } else {
+        pen.draw(toRuns('load0', LOADS[0] ?? []), x + 8.5 * PW, y - 6 * PH)
+      }
     }
-    if (isFixing && !m.isRunning) {
+    if (stuck === i && !m.isRunning) {
       const swing = w.trouble % 14 < 7 ? 'up' : 'down'
-      pen.draw(toRuns(`wrench-${swing}`, WRENCH[swing]), x + 7 * PW, y - 8 * PH)
+      pen.draw(toRuns(`wrench-${swing}`, WRENCH[swing]), x + 7 * PW, top + PH)
     }
   })
 
   w.helpers.forEach((h, i) => {
     const pose = { x: h.x, y: footing(w, h.x), isRunning: true, isCheering: false }
-    const top = drawCrab(pen, { ...pose, stride: h.stride }, 'hard')
-    pen.draw(toRuns(`load${i % 4}`, LOADS[i % 4] ?? []), h.x, top - 4.5 * PH, {
-      mirror: h.dir < 0 ? 8 : 0,
-    })
+    drawCrab(pen, { ...pose, stride: h.stride }, 'hard')
+    const load = LOADS[i % 4] ?? []
+    const loadX = h.dir > 0 ? h.x + 8.5 * PW : h.x - 6.5 * PW
+    pen.draw(toRuns(`load${i % 4}`, load), loadX, pose.y - load.length * PH)
   })
+
+  // Whoever is on the road goes in front, name and all.
+  names.sort((a, b) => Number(a.isMoving) - Number(b.isMoving))
+  for (const n of names) drawName(pen, w, place, n.i, n.x, n.top)
 }
 
-/** What the gear gives off while its trade is busy. */
+/** The lift Dominic works from: it comes down where text needs the room. */
+function drawLift(pen: Pen, w: World, place: Layout) {
+  const width = place.isStaggered ? 4.4 : place.desk - 0.2
+  const height = (LIFT_HEIGHT - w.liftSink) * officeRise(w.time, 1)
+  if (height < 0.6) return
+  const x = place.lift
+  pen.stand(x, -height, width, PH, '#f2b632')
+  pen.stand(x + 0.2, -2.5 * PH, width - 0.4, 1.5 * PH, '#c98a1b')
+  const steps = 9
+  for (let k = 0; k < steps; k++) {
+    const y = -height + PH + ((height - 3.5 * PH) * k) / steps
+    const u = (k + 0.5) / steps
+    const tall = (height - 3.5 * PH) / steps + 0.03
+    pen.stand(x + 0.4 + (width - 1.2) * u, y, 1.3 * PW, tall, '#8f97a2')
+    pen.stand(x + 0.4 + (width - 1.2) * (1 - u), y, 1.3 * PW, tall, '#aab2bd')
+  }
+}
+
+/** What a trade gives off while it is busy. */
 function drawSignals(pen: Pen, w: World, place: Layout) {
   for (const n of w.notes) {
-    const x = n.x + Math.sin(n.age * 5 + n.sway) * 0.5
-    pen.draw(toRuns('note', NOTE), x, n.y, { inks: { '#': TRADE_COLORS[0] } })
+    const x = n.x + Math.sin(n.age * 5 + n.sway) * 0.4
+    if (w.rochesterSink < 0.2) pen.draw(toRuns('note', NOTE), x, n.y, { inks: { '#': TRADE_COLORS[0] } })
   }
-  w.mates.forEach((m, i) => {
-    if (m.busy === 0) return
-    const x = place.gear[i] ?? 0
-    const top = -gearHeight(i) + (w.gearSink[i] ?? 0)
-    const color = TRADE_COLORS[i] ?? SNOW
-    const beat = m.busy % 8 < 4
-    if (i === 0) {
-      // Rings of sound on both sides of the speaker.
-      for (const [side, reach] of beat ? [[1, 1], [-1, 1]] : [[1, 3], [-1, 3]]) {
-        const edge = x + ((side ?? 1) > 0 ? 12 : 3) * PW
-        const bow = (dx: number, dy: number, tall: number) =>
-          pen.stand(edge + (side ?? 1) * dx * PW, top + (5 + dy) * PH, PW, tall * PH, color)
-        const r = reach ?? 1
-        bow(r, -r, 2 * r)
-        bow(r - 1, -r - 1, 1)
-        bow(r - 1, r, 1)
-      }
-    } else if (i === 1 && beat) {
-      // The camera's flash.
-      pen.stand(x + 11 * PW, top + 1 * PH, PW, 7 * PH, SNOW_TOP)
-      pen.stand(x + 9 * PW, top + 4 * PH, 5 * PW, PH, SNOW_TOP)
-    } else if (i === 2) {
-      // Rays from the stage light.
-      const rays = beat ? [[-1, -1], [4.5, -3], [10, -1]] : [[-2.5, -2], [4.5, -4.5], [11.5, -2]]
+  TRADES.forEach((trade, k) => {
+    const i = whoRuns(trade)
+    const busy = w.mates[i]?.busy ?? 0
+    const floor = floorOf(w, place, i)
+    if (busy === 0 || floor === null) return
+    const x = stationOf(place, i).propX
+    const top = floor - 8.5 * PH
+    const color = TRADE_COLORS[k] ?? SNOW
+    const beat = busy % 8 < 4
+    if (trade === 'audio') {
+      // Rings of sound off the speaker.
+      const r = beat ? 1 : 2.5
+      pen.stand(x + (4 - r) * PW, top + (3 - r) * PH, PW, (2 * r + 1) * PH, color)
+    } else if (trade === 'video' && beat) {
+      pen.stand(x + 4 * PW, top - PH, 5 * PW, PH, SNOW_TOP)
+      pen.stand(x + 2 * PW, top + 3 * PH, 2 * PW, PH, SNOW_TOP)
+    } else if (trade === 'lighting') {
+      const rays = beat ? [[-1, -1], [3, -2], [7.5, -1]] : [[-2, -2], [3, -3.2], [8.5, -2]]
       for (const [dx, dy] of rays) {
         pen.stand(x + (dx ?? 0) * PW, top + (dy ?? 0) * PH, 1.5 * PW, 1.5 * PH, color)
       }
-    } else if (i === 3) {
-      // A radio signal over the touch panel.
-      pen.stand(x + 3 * PW, top - 2 * PH, 4 * PW, PH, color)
-      if (beat) pen.stand(x + 1 * PW, top - 4 * PH, 8 * PW, PH, color)
+    } else if (trade === 'control') {
+      pen.stand(x + 3 * PW, top - PH, 3 * PW, PH, color)
+      if (beat) pen.stand(x + 1 * PW, top - 3 * PH, 7 * PW, PH, color)
     }
   })
 
   if (w.trouble > 0) {
-    const x = place.gear[w.faulty] ?? 0
-    const top = -gearHeight(w.faulty) + (w.gearSink[w.faulty] ?? 0)
+    const i = whoRuns(TRADES[w.faulty] ?? 'audio')
+    const floor = floorOf(w, place, i)
+    if (floor === null) return
+    const x = stationOf(place, i).propX
+    const top = floor - 8 * PH
     const frame = Math.floor((TROUBLE - w.trouble) / 4) % 2
     for (const [dx, dy] of frame
       ? [[1, -1], [6, -3], [10, 1], [4, 2]]
@@ -271,7 +361,7 @@ function drawSnow(pen: Pen, w: World) {
 }
 
 const CrewView: ClientModule<Props, World> = (props, surface) => {
-  const { Box } = surface.elements
+  const { Box, Text } = surface.elements
   const { columns, rows } = surface
 
   let w = surface.state
@@ -311,31 +401,16 @@ const CrewView: ClientModule<Props, World> = (props, surface) => {
   const place = w.at
   if (!place) return <Box />
 
-  const pen = makePen(Box, ground)
+  const pen = makePen({ Box, Text }, ground)
+  drawLift(pen, w, place)
   drawTruck(pen, w, truckAt(w.time, place, ground.x))
   if (isShowOn(w)) {
     drawShowCrew(pen, w, place)
   } else {
-    drawSignals(pen, w, place)
     drawCrew(pen, w, place)
+    drawSignals(pen, w, place)
   }
   drawSnow(pen, w)
-  if (!isShowOn(w)) {
-    // The cable from the gear to the sign lies on the snow.
-    const from = place.sign + place.signWidth * 0.82
-    const to = (place.gear[3] ?? 0) + 2
-    for (let c = Math.floor(from); c < to; ) {
-      const high = Math.round((w.depth[c] ?? 0) / PH)
-      let end = c + 1
-      while (end < to && Math.round((w.depth[end] ?? 0) / PH) === high) end++
-      pen.put(c, -high * PH, end - c, PH * 0.8, '#6b7078')
-      c = end
-    }
-  }
-  for (const p of w.pulses) {
-    const lie = w.depth[Math.floor(p.x)] ?? 0
-    pen.put(p.x, -lie - 1.5 * PH, 2 * PW, 2 * PH, TRADE_COLORS[p.trade] ?? SNOW)
-  }
   for (const f of w.flakes) pen.put(f.x, f.y, PW, PH, SPECK)
   for (const s of w.specks) {
     const size = s.color ? 1.5 : 1
