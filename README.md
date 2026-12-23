@@ -34,16 +34,16 @@ In the Claude desktop app: click + next to the prompt box, then Plugins, Add mar
 At the prompt of a terminal session:
 
 ```
-/plugin install medianet-card --marketplace auditios/medianet-card
+/plugin install medianet-card --marketplace https://github.com/auditios/medianet-card.git
 ```
 
 From a shell:
 
 ```
-claude plugin install medianet-card --marketplace auditios/medianet-card
+claude plugin install medianet-card --marketplace https://github.com/auditios/medianet-card.git
 ```
 
-This repository is private. You need to be invited to it on GitHub, and your computer needs to be signed in to GitHub (`gh auth login`, then `gh auth setup-git`).
+No GitHub account is needed. Then open a new session in the Code tab to see the show.
 
 ## Art
 
